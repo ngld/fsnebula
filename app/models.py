@@ -2,7 +2,7 @@ import os
 import shutil
 from mongoengine import (
     Document, EmbeddedDocument, StringField, ListField, BooleanField,
-    ReferenceField, IntField, DateTimeField, EmbeddedDocumentListField,
+    ReferenceField, IntField, LongField, DateTimeField, EmbeddedDocumentListField,
     LazyReferenceField, CASCADE
 )
 from pymongo.errors import DuplicateKeyError
@@ -27,7 +27,8 @@ class User(Document):
 
 class Dependency(EmbeddedDocument):
     id = StringField(required=True, max_length=120)
-    version = StringField(max_length=32)
+    # A 32-character compact DLC constraint can have up to five terms.
+    version = StringField(max_length=44)
     packages = ListField(StringField(max_length=120))
 
 
@@ -41,6 +42,7 @@ class ModArchive(EmbeddedDocument):
     dest = StringField(required=True, max_length=120)
     checksum = StringField(max_length=128)
     filesize = IntField()
+    extractedsize = LongField(min_value=0, max_value=2**63 - 1)
     urls = ListField(StringField(max_length=400))
 
 
@@ -182,7 +184,7 @@ class UploadedFile(Document):
 
         # Strip off the "public/" prefix
         slug = '/' + self.filename[7:]
-        return [prefix + slug for prefix in mirrors]
+        return [prefix.rstrip('/') + slug for prefix in mirrors]
 
     def make_permanent(self):
         if self.expires == -1:
