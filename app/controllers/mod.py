@@ -717,6 +717,9 @@ def get_mod_json(mid, version):
 @app.route('/api/1/mod/rebuild_repo', methods={'GET'})
 def rebuild_repo():
     # TODO Access check
+    app.logger.warning('rebuild_repo called from %s (X-Forwarded-For: %s, User-Agent: %s)',
+                       request.remote_addr, request.headers.get('X-Forwarded-For', '-'),
+                       request.headers.get('User-Agent', '-'))
     generate_repo()
 
     return jsonify(result=True)
