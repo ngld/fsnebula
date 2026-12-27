@@ -711,6 +711,7 @@ def get_mod_json(mid, version):
 
         return jsonify(result=True, mod=repo[0])
     except Exception:
+        app.logger.exception('Failed to render release %s of mod %s!', version, mid)
         return jsonify(result=False, reason='repo_error')
 
 
@@ -1031,6 +1032,7 @@ def render_mod_list(mods, private=False, no_chksum=False, extra_cond={}):
                         if image:
                             rmeta[prop].append(image.get_url())
 
+            missing_archives = []
             for pkg in rel.packages:
                 pmeta = {
                     'name': pkg.name,
@@ -1061,7 +1063,12 @@ def render_mod_list(mods, private=False, no_chksum=False, extra_cond={}):
                 vp_fix = {}
                 for archive in pkg.files:
                     arfile = files.get(archive.checksum)
-                    if arfile and arfile.duplicate_of:
+                    needed = arfile and arfile.duplicate_of or archive.checksum
+                    if not archive.urls and not files.get(needed):
+                        missing_archives.append(needed)
+                        continue
+
+                    if arfile and files.get(arfile.duplicate_of):
                       rep = files[arfile.duplicate_of]
                       archive.checksum = rep.checksum
                       vp_fix[arfile.vp_checksum] = rep.vp_checksum
@@ -1094,7 +1101,13 @@ def render_mod_list(mods, private=False, no_chksum=False, extra_cond={}):
                         })
 
                 rmeta['packages'].append(pmeta)
-            repo.append(rmeta)
+
+            # Leave out the whole release, clients would install it without the missing archive.
+            if missing_archives:
+                app.logger.error('Skipping release %s of mod %s, missing file records: %s',
+                                 rel.version, mod.mid, missing_archives)
+            else:
+                repo.append(rmeta)
 
     return repo
 

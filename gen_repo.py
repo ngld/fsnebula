@@ -1,5 +1,6 @@
 import os.path
 import json
+import traceback
 from app import app
 from app.models import Mod
 from app.controllers.mod import render_mod_list
@@ -28,9 +29,11 @@ try:
     with open(repo_path, 'w') as stream:
         json.dump({'mods': repo}, stream) # , seperator=(',',':'))
 except Exception:
+    # update_required stays in place so that the next run tries again
     print('Failed to update repository data!')
+    traceback.print_exc()
 else:
     print('Repo update complete.')
-
-os.unlink(lock_path)
-os.unlink(update_required)
+    os.unlink(update_required)
+finally:
+    os.unlink(lock_path)
