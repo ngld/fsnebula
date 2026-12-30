@@ -1,6 +1,6 @@
 """Tests for five small hardening fixes: the checksum check in
 multiupload/finish, re-uploads through upload/file, HTML escaping, the raw
-log's content type, and role values in mod/team/update.
+log's content type, role values in mod/team/update and IDs.
 
     python tests/test_hardening.py
 
@@ -14,9 +14,53 @@ import pygments.formatters
 from flask import render_template
 
 from common import (
-    Base, PublishedFile, UPLOADS, app, client, create_mod, finish, make_user, models, release,
+    Base, PublishedFile, UPLOADS, app, client, create_mod, finish, make_user, mod_ctl, models, release,
     send_chunks, sha, stored_tree, upload_chunked, upload_small
 )
+
+
+class ModIdAvailability(Base):
+    def setUp(self):
+        super().setUp()
+        self.owner = make_user('owner')
+        self.outsider = make_user('outsider')
+
+    def check_id(self, mid):
+        resp = client.post('/api/1/mod/check_id', headers=self.outsider, data={'id': mid})
+        return resp.get_json()['result']
+
+    def create_or_update(self, headers, mid, title):
+        return client.post('/api/1/mod/create_or_update', headers=headers, json={
+            'id': mid, 'title': title, 'type': 'mod', 'logo': '', 'tile': ''})
+
+    def test_existing_ids_block_new_variants_and_can_still_be_updated(self):
+        owner = models.User.objects.get(username='owner')
+        for mid in ('MVPS', 'mvps'):
+            models.Mod(mid=mid, title=mid, type='mod',
+                       team=[models.TeamMember(user=owner, role=models.TEAM_OWNER)]).save()
+
+        self.assertFalse(self.check_id('Mvps'))
+        self.assertTrue(self.check_id('another-mod'))
+        taken = {'result': False, 'reason': 'id already in use'}
+        self.assertEqual(create_mod(self.outsider, 'Mvps').get_json(), taken)
+        self.assertEqual(self.create_or_update(self.outsider, 'Mvps', 'Copy').get_json(), taken)
+        updated = self.create_or_update(self.owner, 'MVPS', 'Updated title')
+        self.assertTrue(updated.get_json()['result'])
+        self.assertEqual(models.Mod.objects.get(mid='MVPS').title, 'Updated title')
+        self.assertEqual(models.Mod.objects.get(mid='mvps').title, 'mvps')
+        self.assertEqual({mod.mid for mod in models.Mod.objects}, {'MVPS', 'mvps'})
+
+    def test_unique_index_rejects_a_create_that_passed_a_stale_check(self):
+        created = self.create_or_update(self.owner, 'OtherMod', 'Original')
+        self.assertTrue(created.get_json()['result'])
+        self.assertFalse(self.check_id('othermod'))
+        with mock.patch.object(mod_ctl, '_mod_id_taken', return_value=False):
+            create = create_mod(self.outsider, 'othermod')
+            create_or_update = self.create_or_update(self.outsider, 'othermod', 'Copy')
+        taken = {'result': False, 'reason': 'id already in use'}
+        self.assertEqual(create.get_json(), taken)
+        self.assertEqual(create_or_update.get_json(), taken)
+        self.assertEqual([mod.mid for mod in models.Mod.objects], ['OtherMod'])
 
 
 class FinishChecksumFormat(Base):

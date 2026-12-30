@@ -7,7 +7,7 @@ from datetime import datetime
 from email.message import EmailMessage
 from urllib.parse import urlparse
 from flask import request, jsonify, abort, url_for, render_template
-from mongoengine.errors import ValidationError
+from mongoengine.errors import NotUniqueError, ValidationError
 
 from .. import app
 from ..helpers import verify_token, send_mail
@@ -17,14 +17,31 @@ from ..models import (
 )
 
 
+def _mod_id_taken(mid):
+    if not isinstance(mid, str):
+        abort(400)
+
+    return (Mod.objects(mid_casefold=mid.casefold()).only('mid').first() is not None
+            or Mod.objects(mid__iexact=mid).only('mid').first() is not None)
+
+
+def _new_mod(meta, user, first_rel):
+    return Mod(mid=meta['id'],
+               mid_casefold=meta['id'].casefold(),
+               title=meta['title'],
+               type=meta['type'],
+               parent=meta.get('parent', 'FS2'),
+               first_release=first_rel or datetime.now(),
+               team=[TeamMember(user=user, role=TEAM_OWNER)])
+
+
 @app.route('/api/1/mod/check_id', methods={'POST'})
 def check_mod_id():
     user = verify_token()
     if not user:
         abort(403)
 
-    mod = Mod.objects(mid=request.form['id']).first()
-    return jsonify(result=not mod)
+    return jsonify(result=not _mod_id_taken(request.form['id']))
 
 
 @app.route('/api/1/mod/create', methods={'POST'})
@@ -37,6 +54,9 @@ def create_mod():
     if not meta:
         abort(400)
 
+    if _mod_id_taken(meta['id']):
+        return jsonify(result=False, reason='id already in use')
+
     first_rel = None
     if meta.get('first_release'):
         try:
@@ -44,15 +64,7 @@ def create_mod():
         except ValueError:
             pass
 
-    if not first_rel:
-        first_rel = datetime.now()
-
-    mod = Mod(mid=meta['id'],
-              title=meta['title'],
-              type=meta['type'],
-              parent=meta.get('parent', 'FS2'),
-              first_release=first_rel,
-              team=[TeamMember(user=user, role=TEAM_OWNER)])
+    mod = _new_mod(meta, user, first_rel)
 
     for prop in ('logo', 'tile'):
         if meta[prop] != '':
@@ -63,7 +75,9 @@ def create_mod():
                 setattr(mod, prop, image.checksum)
 
     try:
-        mod.save(True)
+        mod.save(force_insert=True)
+    except NotUniqueError:
+        return jsonify(result=False, reason='id already in use')
     except ValueError:
         app.logger.exception('Failed to store new mod!')
         return jsonify(result=False)
@@ -137,16 +151,11 @@ def create_or_update_mod():
             pass
 
     mod = Mod.objects(mid=meta['id']).first()
-    if not mod:
-        if not first_rel:
-            first_rel = datetime.now()
-
-        mod = Mod(mid=meta['id'],
-                  title=meta['title'],
-                  type=meta['type'],
-                  parent=meta.get('parent', 'FS2'),
-                  first_release=first_rel,
-                  team=[TeamMember(user=user, role=TEAM_OWNER)])
+    creating = mod is None
+    if creating:
+        if _mod_id_taken(meta['id']):
+            return jsonify(result=False, reason='id already in use')
+        mod = _new_mod(meta, user, first_rel)
     else:
         role = None
         for member in mod.team:
@@ -175,7 +184,9 @@ def create_or_update_mod():
             setattr(mod, prop, None)
 
     try:
-        mod.save()
+        mod.save(force_insert=creating)
+    except NotUniqueError:
+        return jsonify(result=False, reason='id already in use')
     except ValueError:
         app.logger.exception('Failed to store new mod!')
         return jsonify(result=False)
