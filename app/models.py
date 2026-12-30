@@ -119,6 +119,9 @@ class TeamMember(EmbeddedDocument):
 
 class Mod(Document):
     mid = StringField(required=True, max_length=100, primary_key=True)
+    # Reserve IDs atomically for new mods, including simultaneous creates.
+    # The sparse index also allows older documents that lack this field.
+    mid_casefold = StringField(unique=True, sparse=True)
     title = StringField(required=True, max_length=200)
     type = StringField(max_length=10)
     parent = StringField(max_length=100)
